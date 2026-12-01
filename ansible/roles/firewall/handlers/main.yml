@@ -1,0 +1,7 @@
+---
+# Re-reads /etc/default/ufw, ufw.conf and the rule files. Containers skip it:
+# ufw is not running there (no NET_ADMIN), the files are only staged.
+- name: Reload ufw
+  community.general.ufw:
+    state: reloaded
+  when: not (hardening_container_mode | bool)

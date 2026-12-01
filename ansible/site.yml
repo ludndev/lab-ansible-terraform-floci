@@ -1,0 +1,13 @@
+---
+# =============================================================================
+# site.yml - Everything, in order: harden, deploy, verify.
+#   make site   (= ansible-playbook site.yml)
+# =============================================================================
+- name: Harden
+  ansible.builtin.import_playbook: harden.yml
+
+- name: Deploy
+  ansible.builtin.import_playbook: deploy.yml
+
+- name: Verify
+  ansible.builtin.import_playbook: verify.yml

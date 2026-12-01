@@ -1,0 +1,232 @@
+---
+# =============================================================================
+# verify.yml - "Trust, but verify" applied to our own work.
+# -----------------------------------------------------------------------------
+# Every security claim of the hardening is turned into an ASSERTION.
+# If someone breaks the policy later (manual edit, bad merge), this fails.
+# Run it in CI after every change:   make verify
+# (In production you would also use InSpec / the DevSec baselines, or goss.)
+# =============================================================================
+
+- name: Verify the hardening of every server
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    ansible_user: "{{ admin_connect_user }}"
+  tasks:
+    # ------------------------------------------------------------ SSH policy ---
+    - name: Read the EFFECTIVE sshd configuration (after all includes are merged)
+      ansible.builtin.command: sshd -T
+      register: sshd_effective
+      changed_when: false
+
+    - name: Assert SSH is key-only, root-less and restricted to the admin group
+      ansible.builtin.assert:
+        that:
+          - "'permitrootlogin no' in sshd_effective.stdout_lines"
+          - "'passwordauthentication no' in sshd_effective.stdout_lines"
+          - "'kbdinteractiveauthentication no' in sshd_effective.stdout_lines"
+          - "'allowgroups ' ~ ssh_allowed_group in sshd_effective.stdout_lines"
+          - "'x11forwarding no' in sshd_effective.stdout_lines"
+          - "'maxauthtries 3' in sshd_effective.stdout_lines"
+        success_msg: "SSH policy OK on {{ inventory_hostname }}"
+        fail_msg: "SSH policy drift on {{ inventory_hostname }}"
+
+    # ------------------------------------------------------ accounts & files ---
+    - name: Read the shadow database
+      ansible.builtin.getent:
+        database: shadow
+
+    - name: Assert root and legacy accounts are locked
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.getent_shadow[item][0] is match('^!')
+        fail_msg: "{{ item }} still has a usable password"
+        quiet: true
+      loop: "{{ locked_accounts | select('in', ansible_facts.getent_shadow.keys()) | list }}"
+
+    - name: Stat /etc/shadow
+      ansible.builtin.stat:
+        path: /etc/shadow
+      register: shadow_stat
+
+    - name: Assert password hashes are not world-readable
+      ansible.builtin.assert:
+        that:
+          - shadow_stat.stat.mode == '0640'
+          - not shadow_stat.stat.roth
+        success_msg: "/etc/shadow is {{ shadow_stat.stat.mode }}"
+
+    - name: Collect installed packages
+      ansible.builtin.package_facts:
+
+    - name: Assert cleartext tools are gone
+      ansible.builtin.assert:
+        that:
+          - packages_absent | intersect(ansible_facts.packages.keys()) | length == 0
+        fail_msg: "Still installed: {{ packages_absent | intersect(ansible_facts.packages.keys()) }}"
+        success_msg: "No telnet/ftp/rsh on {{ inventory_hostname }}"
+
+    # ---------------------------------------------------------- detection ------
+    - name: Collect service states
+      ansible.builtin.service_facts:
+
+    - name: Assert fail2ban is running
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['fail2ban.service'].state == 'running'
+        success_msg: "fail2ban is watching SSH"
+
+    # ------------------------------------------------------- host firewall ----
+    - name: Detect whether this host is a container (decides if ufw must be active)
+      ansible.builtin.setup:
+        gather_subset: ["!all", "virtual"]
+
+    - name: List the firewall rules ufw holds (works even while ufw is inactive)
+      ansible.builtin.command: ufw show added
+      register: ufw_added
+      changed_when: false
+
+    - name: Read the ufw default policies
+      ansible.builtin.slurp:
+        src: /etc/default/ufw
+      register: ufw_defaults
+
+    - name: Assert the host firewall denies by default and limits SSH to admin networks
+      ansible.builtin.assert:
+        that:
+          - "(ufw_defaults.content | b64decode) is search('^DEFAULT_INPUT_POLICY=\"DROP\"', multiline=True)"
+          - "(ufw_defaults.content | b64decode) is search('^DEFAULT_FORWARD_POLICY=\"DROP\"', multiline=True)"
+          # ufw prints a /32 as a bare address.
+          - "firewall_ssh_allowed_cidrs | map('regex_replace', '/32$', '')
+             | map('regex_replace', '^', 'from ') | map('regex_replace', '$', ' to any port 22 proto tcp')
+             | reject('in', ufw_added.stdout) | list | length == 0"
+          # SSH must never be open to everyone.
+          - "ufw_added.stdout is not search('^ufw allow (22|22/tcp|OpenSSH)( |$)', multiline=True)"
+        success_msg: "Host firewall: default DROP, SSH only from {{ firewall_ssh_allowed_cidrs | join(', ') }}"
+        fail_msg: "Host firewall drift on {{ inventory_hostname }}: {{ ufw_added.stdout_lines }}"
+
+    - name: Read the live firewall state (real VMs only, needs NET_ADMIN)
+      ansible.builtin.command: ufw status verbose
+      register: ufw_status
+      changed_when: false
+      when: not (hardening_container_mode | bool)
+
+    - name: Assert ufw is enforcing the rules (real VMs only)
+      ansible.builtin.assert:
+        that:
+          - "'Status: active' in ufw_status.stdout"
+          - "'deny (incoming)' in ufw_status.stdout"
+        success_msg: "ufw is active with a deny-by-default inbound policy"
+      when: not (hardening_container_mode | bool)
+
+    # ------------------------------------------- container runtime (opt-in) ---
+    - name: Check the Docker hardening (hosts with docker_enabled only)
+      when: docker_enabled | default(false) | bool
+      block:
+        - name: Read the Docker daemon configuration
+          ansible.builtin.slurp:
+            src: /etc/docker/daemon.json
+          register: docker_daemon_json
+
+        - name: Read the members of the docker group
+          ansible.builtin.getent:
+            database: group
+            key: docker
+
+        - name: Assert Docker runs hardened and its group holds only approved users
+          vars:
+            daemon: "{{ docker_daemon_json.content | b64decode | from_json }}"
+            members: "{{ ansible_facts.getent_group.docker[2].split(',') | select | list }}"
+          ansible.builtin.assert:
+            that:
+              - "'docker-ce' in ansible_facts.packages"
+              - daemon['icc'] == false
+              - daemon['no-new-privileges'] == true
+              - daemon['userns-remap'] | default('') | length > 0
+              # Published ports must not bypass the host firewall by default.
+              - daemon['ip'] | default('0.0.0.0') == '127.0.0.1'
+              - members | difference(docker_users | default([])) | length == 0
+            success_msg: "Docker hardened: icc off, no-new-privileges, userns-remap, ports on localhost, docker group = {{ members }}"
+            fail_msg: "Docker drift on {{ inventory_hostname }}: {{ daemon }} / docker group {{ members }}"
+
+        - name: Assert dockerd is running (real VMs only)
+          ansible.builtin.assert:
+            that:
+              - ansible_facts.services['docker.service'].state == 'running'
+          when: not (hardening_container_mode | bool)
+
+    # ------------------------------------------- from the outside (controller) ---
+    - name: Try to log in as root with the bootstrap key (must FAIL)
+      ansible.builtin.command: >-
+        ssh -i {{ ansible_ssh_private_key_file }} -p {{ ansible_port }}
+        -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new
+        -o UserKnownHostsFile=../.secrets/known_hosts
+        root@{{ ansible_host }} true
+      delegate_to: localhost
+      become: false
+      register: root_login
+      changed_when: false
+      failed_when: root_login.rc == 0
+
+    - name: Ask which authentication methods the server offers (must be publickey only)
+      ansible.builtin.command: >-
+        ssh -p {{ ansible_port }} -o BatchMode=yes -o ConnectTimeout=5
+        -o PreferredAuthentications=none -o PubkeyAuthentication=no
+        -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=../.secrets/known_hosts
+        nobody@{{ ansible_host }} true
+      delegate_to: localhost
+      become: false
+      register: auth_methods
+      changed_when: false
+      failed_when: "'Permission denied (publickey)' not in auth_methods.stderr"
+
+- name: Verify the application and the network segmentation
+  hosts: web
+  become: true
+  gather_facts: false
+  vars:
+    ansible_user: "{{ admin_connect_user }}"
+    app_ip: "{{ hostvars[groups['app'][0]]['ansible_default_ipv4']['address'] }}"
+  pre_tasks:
+    - name: Gather facts of the app tier
+      ansible.builtin.setup:
+        gather_subset: [network]
+      delegate_to: "{{ groups['app'][0] }}"
+      delegate_facts: true
+  tasks:
+    - name: Call the API through the proxy (proxy presents the token -> 200)
+      ansible.builtin.uri:
+        url: http://localhost/api/
+        return_content: true
+      register: via_proxy
+
+    - name: Call the app DIRECTLY without token (network allows it, identity does not -> 401)
+      ansible.builtin.uri:
+        url: "http://{{ app_ip }}:{{ app_port }}/"
+        status_code: 401
+
+    - name: Try to SSH from web to app (lateral movement must be BLOCKED by the Security Group)
+      ansible.builtin.wait_for:
+        host: "{{ app_ip }}"
+        port: 22
+        timeout: 3
+      register: lateral
+      # A timeout is the EXPECTED answer here: record it instead of failing the play.
+      failed_when: false
+
+    - name: Read the Server header of the proxy
+      ansible.builtin.uri:
+        url: http://localhost/
+      register: banner
+
+    - name: Assert application-level Zero Trust
+      ansible.builtin.assert:
+        that:
+          - via_proxy.json.message is search('authenticated')
+          - lateral.msg | default('') is search('Timeout')
+          - "banner.server | default('') is not search('[0-9]')"
+        success_msg: >-
+          proxy->app authenticated OK | direct call without token refused (401) |
+          web->app SSH blocked | nginx version hidden ({{ banner.server | default('') }})

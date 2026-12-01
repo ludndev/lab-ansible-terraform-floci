@@ -1,0 +1,3 @@
+---
+# Per-environment settings for STAGING: same roles, stricter policy - staging mirrors production.
+hardening_level: strict

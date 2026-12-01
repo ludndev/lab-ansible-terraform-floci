@@ -1,0 +1,23 @@
+---
+argument_specs:
+  main:
+    short_description: Harden the OpenSSH server.
+    options:
+      hardening_level:
+        type: str
+        choices: [baseline, strict]
+        default: baseline
+        description: Overall strictness. strict disables forwarding and shortens idle timeouts.
+      ssh_port: {type: int, default: 22, description: Listening port.}
+      ssh_allowed_group: {type: str, default: sshusers, description: Only this group may log in.}
+      ssh_permit_root_login:
+        type: str
+        choices: ["no", "prohibit-password"]
+        default: "no"
+        description: Root login policy ("yes" is deliberately not allowed).
+      ssh_password_authentication:
+        type: str
+        choices: ["no", "yes"]
+        default: "no"
+        description: Allow password logins (strongly discouraged).
+      ssh_max_auth_tries: {type: int, default: 3, description: Auth attempts per connection.}

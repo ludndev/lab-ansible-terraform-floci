@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: intrusion_detection
+  author: lab
+  description: fail2ban for SSH, persistent journald, auditd rules.
+  license: MIT
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Ubuntu
+      versions: [noble]
+dependencies: []

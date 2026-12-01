@@ -1,0 +1,6 @@
+---
+- name: Restart zt-app
+  ansible.builtin.systemd_service:
+    name: zt-app
+    state: restarted
+    daemon_reload: true

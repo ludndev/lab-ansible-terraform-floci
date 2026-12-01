@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: firewall
+  author: lab
+  description: Default-deny ufw host firewall generated from variables.
+  license: MIT
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Ubuntu
+      versions: [noble]
+dependencies: []

@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: docker
+  author: lab
+  description: Docker Engine from a fingerprint-checked repo, hardened daemon.json, restricted docker group.
+  license: MIT
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Ubuntu
+      versions: [noble]
+dependencies: []

@@ -1,0 +1,48 @@
+---
+# =============================================================================
+# Role: ssh_hardening - defaults. Every directive is a variable so the policy
+# can be tuned per environment without touching the template.
+# =============================================================================
+
+# baseline | strict  (set per environment in inventories/<env>/group_vars/all.yml)
+hardening_level: baseline
+
+ssh_port: 22
+ssh_allowed_group: sshusers
+
+# Authentication: keys only, nobody logs in as root.
+ssh_permit_root_login: "no"
+ssh_password_authentication: "no"
+ssh_max_auth_tries: 3          # attempts per connection before disconnect
+ssh_login_grace_time: 30       # seconds to authenticate
+ssh_max_sessions: "{{ 2 if hardening_level == 'strict' else 5 }}"
+
+# Idle sessions are closed: ClientAliveInterval x ClientAliveCountMax seconds.
+ssh_client_alive_interval: "{{ 120 if hardening_level == 'strict' else 300 }}"
+ssh_client_alive_count_max: 2
+
+# Forwarding: handy for developers in dev (DB tunnels), forbidden in strict mode.
+ssh_allow_tcp_forwarding: "{{ 'no' if hardening_level == 'strict' else 'local' }}"
+ssh_allow_agent_forwarding: "no"
+ssh_x11_forwarding: "no"
+
+# Modern cryptography only (Mozilla "modern" profile / ssh-audit recommendations).
+ssh_kex_algorithms:
+  - sntrup761x25519-sha512@openssh.com   # post-quantum hybrid
+  - curve25519-sha256
+  - curve25519-sha256@libssh.org
+ssh_ciphers:
+  - chacha20-poly1305@openssh.com
+  - aes256-gcm@openssh.com
+  - aes128-gcm@openssh.com
+ssh_macs:
+  - hmac-sha2-512-etm@openssh.com
+  - hmac-sha2-256-etm@openssh.com
+
+# VERBOSE logs the fingerprint of the key used for each login: who did what.
+ssh_log_level: VERBOSE
+
+# The ONLY drop-in allowed in /etc/ssh/sshd_config.d/. Any other *.conf file
+# (e.g. the image's "00-cloud-image-defaults.conf" enabling root + passwords)
+# is removed, because sshd keeps the first value it reads (alphabetical order).
+ssh_managed_dropin: 10-hardening.conf

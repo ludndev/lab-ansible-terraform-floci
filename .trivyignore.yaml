@@ -1,0 +1,42 @@
+# =============================================================================
+# .trivyignore.yaml - Accepted risks for `trivy config` (used by `make lint`).
+# -----------------------------------------------------------------------------
+# What : Each entry silences ONE Trivy check on ONE path, with a written reason
+#        and an expiry date.
+# Why  : A scanner finding is either fixed or consciously accepted. Writing the
+#        acceptance down (who, why, until when) turns it into a reviewable
+#        decision, like any other code change. Never add an entry just to make
+#        the pipeline green; fix the code instead when you can.
+# How  : When `expired_at` passes, Trivy reports the finding again and the
+#        team must re-decide. On real AWS most of these entries should go away.
+# =============================================================================
+misconfigurations:
+  # Egress to 0.0.0.0/0 on 80, 443 and 53 only, so instances can reach the
+  # package mirrors and DNS. Inbound stays default-deny, which is the part
+  # Zero Trust cares most about.
+  # Real AWS: replace with VPC endpoints plus an egress proxy that allow-lists
+  # the mirror hostnames, then delete this entry.
+  - id: AWS-0104
+    paths:
+      - "modules/security_groups/main.tf"
+    statement: "Lab: outbound limited to 80/443/53 for package updates and DNS."
+    expired_at: 2027-06-30
+
+  # Floci quirk: instances are containers with no real disk, so
+  # `encrypted = true` produces a permanent plan diff.
+  # Real AWS: set root_block_device.encrypted = true (see the comment in
+  # modules/compute/main.tf), then delete this entry.
+  - id: AWS-0131
+    paths:
+      - "modules/compute/main.tf"
+    statement: "Floci has no block storage to encrypt; enforced on real AWS."
+    expired_at: 2027-06-30
+
+  # VPC Flow Logs need a CloudWatch log group and an IAM role. They are
+  # left out to keep the training module short.
+  # Real AWS: add aws_flow_log in modules/network, then delete this entry.
+  - id: AWS-0178
+    paths:
+      - "modules/network/main.tf"
+    statement: "Kept out of the training scope; required on real AWS."
+    expired_at: 2027-06-30

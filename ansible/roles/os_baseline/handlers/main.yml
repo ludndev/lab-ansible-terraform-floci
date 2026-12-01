@@ -1,0 +1,6 @@
+---
+- name: Apply sysctl
+  ansible.builtin.command: sysctl --system
+  changed_when: true
+  # Containers cannot change kernel parameters (read-only /proc/sys): skip there.
+  when: not (hardening_container_mode | bool)

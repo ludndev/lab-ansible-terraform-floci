@@ -1,0 +1,50 @@
+---
+# =============================================================================
+# Role: os_baseline - defaults.
+# =============================================================================
+hardening_level: baseline
+hardening_container_mode: false
+
+# Packages to remove / install (overridden by group_vars/all.yml).
+packages_absent: []
+packages_present: []
+
+# Full `apt dist-upgrade` on every run: slow, so only in strict mode by default.
+# Security updates are applied daily anyway by unattended-upgrades.
+os_full_upgrade: "{{ hardening_level == 'strict' }}"
+
+# Permissions of sensitive files (CIS Benchmark section 6.1).
+os_sensitive_files:
+  - {path: /etc/passwd, owner: root, group: root, mode: "0644"}
+  - {path: /etc/group, owner: root, group: root, mode: "0644"}
+  - {path: /etc/shadow, owner: root, group: shadow, mode: "0640"}
+  - {path: /etc/gshadow, owner: root, group: shadow, mode: "0640"}
+  - {path: /etc/ssh/sshd_config, owner: root, group: root, mode: "0600"}
+
+# Default file creation mask: 027 = files not readable by "others".
+os_umask: "027"
+
+# Password ageing for any local account that still has a password.
+os_pass_max_days: 365
+os_pass_min_days: 1
+os_pass_warn_age: 14
+
+# Kernel parameters (network stack + kernel exposure).
+# Rendered to /etc/sysctl.d/; APPLIED only on a real VM (containers share the host kernel).
+os_sysctl:
+  net.ipv4.ip_forward: 0                       # this host is not a router
+  net.ipv4.conf.all.accept_redirects: 0        # ignore ICMP redirects (MITM)
+  net.ipv4.conf.all.send_redirects: 0
+  net.ipv4.conf.all.accept_source_route: 0     # no source-routed packets
+  net.ipv4.conf.all.rp_filter: 1               # anti-spoofing
+  net.ipv4.conf.all.log_martians: 1            # log impossible addresses
+  net.ipv4.icmp_echo_ignore_broadcasts: 1      # no smurf amplification
+  net.ipv4.tcp_syncookies: 1                   # SYN flood protection
+  net.ipv6.conf.all.accept_redirects: 0
+  kernel.kptr_restrict: 2                      # hide kernel pointers
+  kernel.dmesg_restrict: 1                     # dmesg for root only
+  kernel.randomize_va_space: 2                 # full ASLR
+  kernel.yama.ptrace_scope: 1                  # processes cannot spy on each other
+  fs.protected_hardlinks: 1
+  fs.protected_symlinks: 1
+  fs.suid_dumpable: 0                          # no core dumps of setuid programs

@@ -1,0 +1,60 @@
+# {{ ansible_managed }}
+# =============================================================================
+# zt-app systemd unit - LEAST PRIVILEGE for a service.
+# Check the result on a VM with:  systemd-analyze security zt-app
+# =============================================================================
+[Unit]
+Description=Zero Trust demo internal API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 {{ app_dir }}/app.py
+Environment=APP_PORT={{ app_port }}
+Environment=APP_ENV={{ lab_env | default('unknown') }}
+Environment=TOKEN_FILE={{ app_config_dir }}/token
+Restart=on-failure
+RestartSec=2
+
+# --- Identity: never root -----------------------------------------------------
+User={{ app_user }}
+Group={{ app_user }}
+
+# --- Privileges: none ------------------------------------------------------------
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+{% if app_systemd_full_sandbox %}
+# --- Filesystem: read-only system, private /tmp, no home directories ------------
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadOnlyPaths={{ app_config_dir }}
+# --- Kernel: hands off -------------------------------------------------------------
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+# --- Syscalls & network families: only what a web service needs ------------------
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+{% else %}
+# Container mode: mount/seccomp sandboxing directives are not available here
+# (the container runtime already applies its own seccomp profile). On a VM,
+# app_systemd_full_sandbox=true adds ~20 more restrictions.
+{% endif %}
+
+[Install]
+WantedBy=multi-user.target

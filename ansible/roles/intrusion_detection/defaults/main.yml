@@ -1,0 +1,18 @@
+---
+# =============================================================================
+# Role: intrusion_detection - defaults.
+# =============================================================================
+hardening_container_mode: false
+
+# fail2ban: ban an IP after N failed SSH logins within findtime.
+fail2ban_enabled: true
+fail2ban_maxretry: 3
+fail2ban_findtime: 10m
+fail2ban_bantime: 1h
+fail2ban_ignoreip: ["127.0.0.1/8", "::1"]
+
+# journald: keep logs on disk (survive reboots), bounded in size.
+journald_system_max_use: 200M
+
+# auditd: kernel audit trail (who changed what). Needs the host kernel -> VMs only.
+auditd_enabled: "{{ not (hardening_container_mode | bool) }}"

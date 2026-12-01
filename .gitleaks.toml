@@ -1,0 +1,14 @@
+# Gitleaks configuration: default secret-detection rules + paths that are never committed.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Git-ignored local state and third-party code (see .gitignore)"
+paths = [
+  '''^\.venv/''',
+  '''^ansible/vendor/''',
+  '''^terraform/\.terraform/''',
+  # Local-only state: git-ignored. Gitleaks WOULD flag them, which is exactly why they are never committed.
+  '''^\.secrets/''',
+  '''^terraform/terraform\.tfstate\.d/''',
+]

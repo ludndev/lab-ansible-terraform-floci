@@ -1,0 +1,66 @@
+---
+# =============================================================================
+# Role: docker - defaults. Install Docker Engine from Docker's official apt
+# repository and run it with a hardened daemon configuration.
+# =============================================================================
+hardening_container_mode: false
+
+# --- Supply chain: where the packages come from --------------------------------
+docker_apt_repo_url: https://download.docker.com/linux/ubuntu
+docker_apt_key_url: https://download.docker.com/linux/ubuntu/gpg
+# Expected fingerprint of Docker's release signing key (published on
+# docs.docker.com/engine/install/ubuntu). The downloaded key is checked against
+# it: a tampered key server or a MITM is detected instead of trusted.
+docker_apt_key_fingerprint: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+docker_apt_keyring: /etc/apt/keyrings/docker.asc
+
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+
+# Ubuntu's own builds conflict with Docker's packages: two runtimes = confusion.
+docker_conflicting_packages:
+  - docker.io
+  - docker-doc
+  - docker-compose
+  - docker-compose-v2
+  - podman-docker
+  - containerd
+  - runc
+
+# --- Who may talk to the daemon ---------------------------------------------------
+# Membership of the `docker` group is ROOT-EQUIVALENT (`docker run -v /:/host`).
+# Least privilege: nobody by default, admins use `sudo docker ...` (audited).
+# The role REMOVES any member not listed here, so the group cannot drift.
+docker_users: []
+
+# --- Daemon configuration (/etc/docker/daemon.json) ------------------------------------
+docker_daemon_config:
+  # Containers on the default bridge cannot talk to each other unless linked
+  # or placed on a user-defined network: segmentation between workloads.
+  icc: false
+  # setuid binaries inside a container cannot gain privileges.
+  no-new-privileges: true
+  # Container root is mapped to an unprivileged host UID (user "dockremap"):
+  # a container escape lands as nobody, not as root.
+  userns-remap: default
+  # Published ports bind to localhost unless an address is given explicitly
+  # (`-p 0.0.0.0:80:80`). IMPORTANT: Docker writes its own iptables rules,
+  # which BYPASS ufw - this default stops a `-p 8080:8080` from silently
+  # exposing a service to the whole network.
+  ip: 127.0.0.1
+  # Traffic goes through iptables NAT instead of a userland proxy process.
+  userland-proxy: false
+  # Restarting dockerd (upgrade, config change) does not kill running containers.
+  live-restore: true
+  # Bounded logs: a chatty container cannot fill the disk (availability).
+  log-driver: json-file
+  log-opts:
+    max-size: 10m
+    max-file: "3"
+
+# Merged on top of docker_daemon_config (e.g. registry mirrors in group_vars).
+docker_daemon_extra_config: {}

@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+# Kernel hardening parameters (role: os_baseline). Loaded at boot by systemd-sysctl.
+{% for key, value in os_sysctl | dictsort %}
+{{ key }} = {{ value }}
+{% endfor %}

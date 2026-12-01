@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+# Audit rules: record changes to identity, privileges and SSH configuration.
+# Search the trail with: ausearch -k identity   |   aureport --summary
+-w /etc/passwd   -p wa -k identity
+-w /etc/group    -p wa -k identity
+-w /etc/shadow   -p wa -k identity
+-w /etc/sudoers   -p wa -k privilege
+-w /etc/sudoers.d/ -p wa -k privilege
+-w /etc/ssh/sshd_config   -p wa -k sshd
+-w /etc/ssh/sshd_config.d/ -p wa -k sshd
+-w /var/log/sudo.log -p wa -k sudo_log
+# Every command run as root by a real (logged-in) user.
+-a always,exit -F arch=b64 -F euid=0 -F auid>=1000 -F auid!=unset -S execve -k root_cmds

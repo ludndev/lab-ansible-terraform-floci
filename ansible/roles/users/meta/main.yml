@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: users
+  author: lab
+  description: Named admin accounts with SSH keys, restricted sudo, locked legacy accounts.
+  license: MIT
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Ubuntu
+      versions: [noble]
+dependencies: []

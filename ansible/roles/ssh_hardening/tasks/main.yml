@@ -1,0 +1,86 @@
+---
+# =============================================================================
+# Role: ssh_hardening - "The front door: keys only, no root, modern crypto."
+# -----------------------------------------------------------------------------
+# Zero Trust principles: STRONG IDENTITY, LEAST PRIVILEGE, TRACEABILITY.
+# Safety mechanisms you should copy into your own roles:
+#   * `validate:`  -> sshd checks the new config BEFORE it replaces the old one.
+#   * handler      -> sshd is reloaded once, at the end, and only if something changed.
+#   * pre-flight   -> we refuse to disable root if no admin can log in.
+# =============================================================================
+
+- name: Pre-flight - refuse to lock the door if nobody holds a key
+  ansible.builtin.assert:
+    that:
+      - admin_users | default([]) | length > 0
+    fail_msg: >-
+      No admin_users defined: disabling root and password logins now would lock
+      everyone out of {{ inventory_hostname }}. Define admin_users first.
+    quiet: true
+
+# sshd keeps the FIRST value it reads, and drop-ins are read in alphabetical order:
+# any "00-whatever.conf" (cloud image, colleague's quick fix, attacker...) would
+# silently beat our policy. So we own the directory: every file we do not manage goes.
+- name: Find SSH drop-ins that are not managed by this role
+  ansible.builtin.find:
+    paths: /etc/ssh/sshd_config.d
+    patterns: "*.conf"
+    excludes: "{{ ssh_managed_dropin }}"
+  register: ssh_unmanaged_dropins
+
+- name: Remove unmanaged SSH drop-ins (they could override our policy)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ ssh_unmanaged_dropins.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  notify: Restart sshd
+
+- name: Make sure the main sshd_config includes the drop-in directory
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf'
+    line: Include /etc/ssh/sshd_config.d/*.conf
+    insertbefore: BOF
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Restart sshd
+
+- name: Deploy the legal banner shown before login
+  ansible.builtin.copy:
+    dest: /etc/issue.net
+    content: "{{ login_banner | default('Authorised access only.\n') }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Deploy the SSH hardening policy (validated by sshd before being installed)
+  ansible.builtin.template:
+    src: hardening.conf.j2
+    # "10-" sorts before any distro "50-"/"60-" file: our values are read first and win.
+    dest: "/etc/ssh/sshd_config.d/{{ ssh_managed_dropin }}"
+    owner: root
+    group: root
+    mode: "0600"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Restart sshd
+
+- name: Remove short Diffie-Hellman moduli (< 3072 bits) - weak key exchange groups
+  ansible.builtin.shell: |
+    set -o pipefail
+    awk '$5 >= 3071' /etc/ssh/moduli > /etc/ssh/moduli.safe
+    if ! cmp -s /etc/ssh/moduli /etc/ssh/moduli.safe; then
+      mv /etc/ssh/moduli.safe /etc/ssh/moduli && echo changed
+    else
+      rm -f /etc/ssh/moduli.safe
+    fi
+  args:
+    executable: /bin/bash
+  register: ssh_moduli
+  changed_when: "'changed' in ssh_moduli.stdout"
+  notify: Restart sshd
+
+- name: Ensure sshd is enabled at boot
+  ansible.builtin.service:
+    name: ssh
+    enabled: true

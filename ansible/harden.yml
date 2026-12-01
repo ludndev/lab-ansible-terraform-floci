@@ -1,0 +1,89 @@
+---
+# =============================================================================
+# harden.yml - Apply the Zero Trust baseline to every server.
+# -----------------------------------------------------------------------------
+#   make harden-check   -> dry run, shows what WOULD change (--check --diff)
+#   make harden         -> apply
+#   make harden TAGS=ssh -> only one part (tags: users, ssh, os, firewall, detection)
+#
+# The playbook is safe to run BEFORE and AFTER hardening:
+#   - on a fresh server, only root (bootstrap key) can log in;
+#   - after hardening, root is disabled and only the "ops" admin can log in.
+# Play 1 detects which one works, play 2 does the job.
+# =============================================================================
+
+- name: Pick the right account to connect with (root before hardening, admin after)
+  hosts: all
+  gather_facts: false
+  # "always": this play must run even with --tags ssh, otherwise we would connect as root.
+  tags: [always]
+  tasks:
+    # Tested from the controller with a plain `ssh ... true`: a failure here is an
+    # expected answer ("not hardened yet"), not an error.
+    - name: Can the admin account log in already?
+      ansible.builtin.command: >-
+        ssh -i {{ ansible_ssh_private_key_file }} -p {{ ansible_port }}
+        -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new
+        -o UserKnownHostsFile=../.secrets/known_hosts
+        {{ admin_connect_user }}@{{ ansible_host }} true
+      delegate_to: localhost
+      register: admin_probe
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Use the admin account if it works, otherwise the bootstrap root account
+      ansible.builtin.set_fact:
+        ansible_user: "{{ admin_connect_user if admin_probe.rc == 0 else 'root' }}"
+
+    - name: Show the connection account
+      ansible.builtin.debug:
+        msg: "Connecting to {{ inventory_hostname }} as '{{ ansible_user }}'"
+
+- name: Harden servers - Zero Trust baseline
+  hosts: all
+  become: true
+  gather_facts: true
+
+  tasks:
+    # 1. Identity first: create the admins BEFORE closing any door.
+    - name: Named admin accounts, sudo, locked accounts
+      ansible.builtin.import_role:
+        name: users
+      tags: [users]
+
+    # 2. From now on, connect as the admin we just created (root is going away).
+    #    Skipped in --check mode: in a dry run the admin does not exist yet.
+    - name: Switch the connection to the admin account
+      ansible.builtin.set_fact:
+        ansible_user: "{{ admin_connect_user }}"
+      when: not ansible_check_mode
+      tags: [always]
+
+    - name: Reconnect with the new account
+      ansible.builtin.meta: reset_connection
+      tags: [always]
+
+    # 3. The front door.
+    - name: SSH hardening
+      ansible.builtin.import_role:
+        name: ssh_hardening
+      tags: [ssh]
+
+    # 4. The house itself.
+    - name: OS baseline
+      ansible.builtin.import_role:
+        name: os_baseline
+      tags: [os]
+
+    # 5. The walls.
+    - name: Host firewall
+      ansible.builtin.import_role:
+        name: firewall
+      tags: [firewall]
+
+    # 6. The alarm system.
+    - name: Intrusion detection and logging
+      ansible.builtin.import_role:
+        name: intrusion_detection
+      tags: [detection]

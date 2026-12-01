@@ -1,0 +1,13 @@
+# Secrets and machine-local state - NEVER commit these.
+.secrets/
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform/.terraform/
+terraform/terraform.tfstate.d/
+# Generated inventories (rebuilt from Terraform outputs)
+ansible/inventories/*/hosts.yml
+# Tooling
+.venv/
+ansible/vendor/
+__pycache__/

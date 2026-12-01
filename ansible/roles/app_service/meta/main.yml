@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: app_service
+  author: lab
+  description: Internal token-protected API, secret from SSM, sandboxed systemd unit.
+  license: MIT
+  min_ansible_version: "2.17"
+  platforms:
+    - name: Ubuntu
+      versions: [noble]
+dependencies: []

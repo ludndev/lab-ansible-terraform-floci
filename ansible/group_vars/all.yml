@@ -1,0 +1,99 @@
+---
+# =============================================================================
+# group_vars/all.yml - The security POLICY of every server, as data.
+# -----------------------------------------------------------------------------
+# This file is the main "control panel" of the hardening. Roles contain the
+# HOW (tasks), this file contains the WHAT (decisions). Change a value here,
+# re-run `make harden`, and every server converges to the new policy.
+#
+# Precedence reminder (low -> high):
+#   role defaults  <  inventories/<env>/group_vars/all.yml  <  group_vars/all.yml (this file)
+#   <  group_vars/<group>.yml  <  host_vars  <  -e on the command line
+#
+# Per-environment knobs (hardening_level, ...) live in inventories/<env>/group_vars/all.yml.
+# =============================================================================
+
+# --- Runtime detection ----------------------------------------------------------
+# Floci instances are containers: kernel-level controls (sysctl, ufw,
+# auditd, mount namespaces) belong to the HOST kernel and cannot be changed.
+# When true, those tasks still RENDER their configuration (so you can review it)
+# but do not APPLY it. On a real VM this is false and everything is enforced.
+hardening_container_mode: "{{ ansible_virtualization_type | default('') in ['docker', 'container', 'podman', 'lxc'] }}"
+
+# --- Where secrets come from ------------------------------------------------------
+# SSM Parameter Store served by Floci. On real AWS: delete these four lines and let
+# boto3 use your SSO session / IAM role - credentials never belong in a repository.
+aws_endpoint_url: http://localhost:4566
+aws_region: us-east-1
+aws_access_key: test
+aws_secret_key: test
+
+# --- Identity: who may log in ----------------------------------------------------
+# Account Ansible uses once the server is hardened (root is disabled afterwards).
+admin_connect_user: ops
+
+# Zero Trust: named, individual accounts. No shared "admin" password, no root.
+# `ops` is the automation account Ansible uses after hardening.
+# In a real team: one entry per person, each with their own public key.
+admin_users:
+  - name: ops
+    comment: "Automation / operations account"
+    # For the lab we reuse the key Terraform generated. In real life: each user's own key.
+    pubkey: "{{ lookup('ansible.builtin.file', ansible_ssh_private_key_file ~ '.pub') }}"
+    sudo_nopasswd: true   # automation needs non-interactive sudo; humans should not have it
+
+# Only members of this group may open an SSH session (AllowGroups).
+ssh_allowed_group: sshusers
+
+# Accounts that must not be usable (locked password + nologin shell).
+locked_accounts:
+  - root     # root keeps existing, but nobody logs in as root: use sudo (audited)
+  - legacy   # leftover account found in the base image
+
+# --- Attack surface ----------------------------------------------------------------
+# Packages that send credentials in clear text or are simply not needed.
+packages_absent:
+  - telnet
+  - inetutils-telnet
+  - ftp
+  - tnftp
+  - rsh-client
+  - rsh-redone-client
+  # One firewall manager per host: ufw. The nftables service flushes the whole
+  # kernel ruleset when it starts, which would silently wipe ufw's rules.
+  - nftables
+
+# Packages every server needs for the baseline.
+packages_present:
+  - unattended-upgrades   # automatic security updates
+  - ufw                   # host firewall
+  - fail2ban              # brute-force protection
+  - libpam-pwquality      # password quality rules (for any local password)
+
+# --- Host firewall (layer 2, behind the Security Groups) --------------------------------
+# Inbound TCP ports allowed on every host. Groups ADD ports (see group_vars/web.yml, app.yml).
+firewall_base_allowed_tcp_ports:
+  - 22
+# Source networks allowed to use SSH (mirror of Terraform's admin_cidrs).
+firewall_ssh_allowed_cidrs:
+  - 172.17.0.1/32   # the Docker host (default bridge gateway), mirror of Terraform admin_cidrs
+
+# --- Container runtime (roles/docker, deploy.yml) -----------------------------------
+# Off by default: only tiers that run containers get Docker (enable it in
+# group_vars/<group>.yml). In containers (Floci) it is installed, not started.
+docker_enabled: false
+# Members of the `docker` group are root-equivalent: keep this empty and use
+# `sudo docker` (audited) unless a person really needs it.
+docker_users: []
+
+# --- Detection & traceability --------------------------------------------------------
+fail2ban_maxretry: 3
+fail2ban_bantime: 1h
+fail2ban_findtime: 10m
+
+# --- Legal banner shown before SSH login ---------------------------------------------
+login_banner: |
+  ******************************************************************
+  *  Authorised access only. All activity is logged and monitored. *
+  ******************************************************************
+  Environment: {{ lab_env | default('unknown') | upper }}

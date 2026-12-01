@@ -1,0 +1,20 @@
+---
+# =============================================================================
+# Role: users - defaults (lowest precedence, overridden by group_vars).
+# =============================================================================
+
+# List of named administrators. Each item:
+#   name          (str, required)  login name
+#   comment       (str)            GECOS / full name
+#   pubkey        (str, required)  SSH public key content ("ssh-ed25519 AAAA...")
+#   sudo_nopasswd (bool)           true = sudo without password (automation only)
+admin_users: []
+
+# Group whose members are allowed to SSH in (used by ssh_hardening's AllowGroups).
+ssh_allowed_group: sshusers
+
+# Accounts to lock: password disabled + shell set to nologin.
+locked_accounts: []
+
+# Remove authorized_keys of root once admins exist (root can no longer be used, even with a key).
+users_remove_root_authorized_keys: true

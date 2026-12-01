@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+# fail2ban: watch the SSH logs and ban brute-forcing addresses.
+[DEFAULT]
+bantime  = {{ fail2ban_bantime }}
+findtime = {{ fail2ban_findtime }}
+maxretry = {{ fail2ban_maxretry }}
+ignoreip = {{ fail2ban_ignoreip | join(' ') }}
+# Read logs from systemd-journald (no syslog file needed).
+backend  = systemd
+# Ban with ufw (same tool as our host firewall): `ufw insert 1 deny from <ip>`.
+banaction = ufw
+
+[sshd]
+enabled = true
+port    = ssh
+mode    = aggressive

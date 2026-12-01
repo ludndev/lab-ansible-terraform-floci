@@ -1,0 +1,12 @@
+---
+# =============================================================================
+# Role: web_proxy - defaults.
+# =============================================================================
+app_port: 8080
+ssm_app_token_name: ""
+
+# Upstream app servers = the default IPv4 of every host in the "app" group.
+web_proxy_upstreams: "{{ groups['app'] | default([]) | map('extract', hostvars, ['ansible_default_ipv4', 'address']) | list }}"
+
+# Requests per second allowed per client IP on /api/ (basic abuse protection).
+web_proxy_rate_limit: 10r/s

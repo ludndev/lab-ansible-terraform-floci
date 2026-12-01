@@ -1,0 +1,17 @@
+---
+# =============================================================================
+# Role: app_service - defaults.
+# =============================================================================
+hardening_container_mode: false
+
+app_port: 8080
+app_user: zt-app
+app_dir: /opt/zt-app
+app_config_dir: /etc/zt-app
+
+# Name of the SSM parameter holding the token (comes from Terraform via the inventory).
+ssm_app_token_name: ""
+
+# Full systemd sandboxing needs mount/seccomp namespaces that a container does not
+# grant. On a VM every directive is applied; in a container only the ones that work.
+app_systemd_full_sandbox: "{{ not (hardening_container_mode | bool) }}"

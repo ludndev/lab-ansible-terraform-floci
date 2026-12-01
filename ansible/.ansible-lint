@@ -1,0 +1,13 @@
+# ansible-lint configuration. "production" = the strictest built-in profile.
+profile: production
+
+exclude_paths:
+  - vendor/
+  - inventories/
+
+# Deliberate design choice: the security POLICY (admin_users, ssh_allowed_group,
+# app_port, hardening_level...) is shared by several roles and set once in
+# group_vars/. Prefixing every variable with its role name would duplicate it.
+# Purely internal role variables still use the role prefix where it matters.
+skip_list:
+  - var-naming[no-role-prefix]

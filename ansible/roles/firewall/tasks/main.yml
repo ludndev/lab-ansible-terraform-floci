@@ -1,0 +1,108 @@
+---
+# =============================================================================
+# Role: firewall - "Deny by default, allow by exception."
+# -----------------------------------------------------------------------------
+# Zero Trust principles: DENY BY DEFAULT, SEGMENTATION, DEFENCE IN DEPTH.
+# The rule set is generated from variables: ports are DATA, not hand-written rules.
+#
+# Tool: ufw ("Uncomplicated Firewall"), Ubuntu's standard front-end to the
+# kernel firewall. Its state lives in plain files:
+#   /etc/default/ufw   default policies (DROP inbound, DROP forward, ...)
+#   /etc/ufw/ufw.conf  ENABLED= and LOGLEVEL=
+#   /etc/ufw/user.rules + user6.rules  our allow rules (written by `ufw allow`)
+#
+# Container note: loading firewall rules needs the NET_ADMIN capability on the
+# host kernel, which an unprivileged container does not have. While ufw is
+# INACTIVE, `ufw allow` only writes the rule files, so it works everywhere.
+# In the Floci lab the rules are staged (review them with `sudo ufw show added`)
+# and Floci enforces the Security Groups one layer below. On a VM ufw is
+# enabled and both layers are active.
+# =============================================================================
+
+- name: Install ufw
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+  register: firewall_ufw_install
+
+# In a dry run (`make harden-check`) on a fresh host, ufw is only "would be
+# installed": its files and binary do not exist yet, so we cannot preview its
+# configuration. The real run installs it, then configures it.
+- name: Note that the ufw configuration preview needs ufw installed first
+  ansible.builtin.debug:
+    msg: "Dry run: ufw is not installed yet, its configuration will be shown on the next run."
+  when: ansible_check_mode and firewall_ufw_install is changed
+
+- name: Configure the ufw policies and rules
+  when: not (ansible_check_mode and firewall_ufw_install is changed)
+  block:
+    # Default policies are the heart of "deny by default": anything not explicitly
+    # allowed below is dropped. Same keys `ufw default deny incoming` would write.
+    - name: Set the default policies (drop inbound and forwarded traffic)
+      ansible.builtin.lineinfile:
+        path: /etc/default/ufw
+        regexp: "^{{ item.key }}="
+        line: '{{ item.key }}="{{ item.value }}"'
+      loop:
+        - { key: DEFAULT_INPUT_POLICY, value: DROP }
+        # This host is not a router.
+        - { key: DEFAULT_FORWARD_POLICY, value: DROP }
+        - { key: DEFAULT_OUTPUT_POLICY, value: "{{ firewall_output_policy | upper }}" }
+        # Without this, IPv6 traffic would bypass every rule below.
+        - { key: IPV6, value: "yes" }
+      loop_control:
+        label: "{{ item.key }}={{ item.value }}"
+      notify: Reload ufw
+
+    # "low" logs blocked packets, rate limited by ufw: useful to debug and to detect scans.
+    - name: Configure logging of dropped packets
+      ansible.builtin.lineinfile:
+        path: /etc/ufw/ufw.conf
+        regexp: "^LOGLEVEL="
+        line: "LOGLEVEL={{ 'low' if (firewall_log_dropped | bool) else 'off' }}"
+      notify: Reload ufw
+
+    # One task, one data-driven list of [source, port] pairs:
+    #   - SSH (22) only from the admin networks,
+    #   - service ports from anywhere the Security Group allows,
+    #   - the app port only from the web tier's addresses.
+    # Why the `ufw` CLI and not community.general.ufw: the module starts by running
+    # `ufw status`, which needs NET_ADMIN and fails in containers. The CLI is
+    # idempotent on its own: it prints "Skipping adding existing rule" for a repeat.
+    # ICMP (path MTU discovery, ping) is already accepted by ufw's /etc/ufw/before.rules.
+    - name: Allow only the traffic this host needs (everything else is dropped)
+      ansible.builtin.command:
+        argv: >-
+          {{ ['ufw'] + (['--dry-run'] if ansible_check_mode else [])
+             + ['allow', 'from', item.0, 'to', 'any', 'port', item.1 | string,
+                'proto', 'tcp', 'comment', firewall_rule_comment] }}
+      vars:
+        _service_ports: >-
+          {{ (firewall_base_allowed_tcp_ports + firewall_group_allowed_tcp_ports)
+             | unique | reject('equalto', 22) | list }}
+      loop: >-
+        {{ firewall_ssh_allowed_cidrs | product([22]) | list
+           + ['any'] | product(_service_ports) | list
+           + firewall_app_port_allowed_from | product([app_port]) | list }}
+      loop_control:
+        label: "tcp/{{ item.1 }} from {{ item.0 }}"
+      # --dry-run lets `make harden-check` show what would change without writing.
+      check_mode: false
+      register: firewall_rule
+      changed_when: "'Skipping' not in firewall_rule.stdout"
+      notify: Reload ufw
+
+# Rules are in place BEFORE this runs, so enabling cannot cut our SSH session.
+- name: Enable the firewall (real VMs only)
+  community.general.ufw:
+    state: enabled
+  when: not (hardening_container_mode | bool)
+
+- name: Explain why the host firewall is staged but not loaded
+  ansible.builtin.debug:
+    msg: >-
+      Container detected: ufw rules are written to /etc/ufw/user.rules (review
+      them with `sudo ufw show added`) but ufw is not enabled. Network filtering
+      is enforced one layer below by the Security Groups (Floci nftables per
+      instance). On a VM, both layers are active.
+  when: hardening_container_mode | bool

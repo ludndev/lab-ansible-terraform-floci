@@ -1,0 +1,8 @@
+---
+# Restart once at the end of the play, only if daemon.json changed. With
+# `live-restore: true` running containers survive the restart.
+- name: Restart docker
+  ansible.builtin.service:
+    name: docker
+    state: restarted
+  when: not (hardening_container_mode | bool)

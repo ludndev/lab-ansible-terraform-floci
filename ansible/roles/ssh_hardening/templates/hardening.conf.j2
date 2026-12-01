@@ -1,0 +1,45 @@
+# {{ ansible_managed }}
+# =============================================================================
+# SSH hardening policy - level: {{ hardening_level }}
+# Rendered by the Ansible role "ssh_hardening". Manual edits will be overwritten.
+# Each line maps to a Zero Trust principle.
+# =============================================================================
+
+Port {{ ssh_port }}
+
+# --- Strong identity: keys only, no root, no passwords ----------------------
+PermitRootLogin {{ ssh_permit_root_login }}
+PubkeyAuthentication yes
+PasswordAuthentication {{ ssh_password_authentication }}
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+AuthenticationMethods publickey
+
+# --- Least privilege: only members of {{ ssh_allowed_group }} may log in -------
+AllowGroups {{ ssh_allowed_group }}
+
+# --- Limit brute force and abandoned sessions --------------------------------
+MaxAuthTries {{ ssh_max_auth_tries }}
+LoginGraceTime {{ ssh_login_grace_time }}
+MaxSessions {{ ssh_max_sessions }}
+MaxStartups 10:30:60
+ClientAliveInterval {{ ssh_client_alive_interval }}
+ClientAliveCountMax {{ ssh_client_alive_count_max }}
+
+# --- Reduce attack surface: no tunnels/forwarding unless needed --------------
+AllowTcpForwarding {{ ssh_allow_tcp_forwarding }}
+AllowAgentForwarding {{ ssh_allow_agent_forwarding }}
+X11Forwarding {{ ssh_x11_forwarding }}
+PermitTunnel no
+PermitUserEnvironment no
+GatewayPorts no
+
+# --- Modern cryptography only ------------------------------------------------
+KexAlgorithms {{ ssh_kex_algorithms | join(',') }}
+Ciphers {{ ssh_ciphers | join(',') }}
+MACs {{ ssh_macs | join(',') }}
+
+# --- Traceability --------------------------------------------------------------
+LogLevel {{ ssh_log_level }}
+Banner /etc/issue.net
+PrintLastLog yes

@@ -1,0 +1,82 @@
+---
+# =============================================================================
+# Role: intrusion_detection - "Assume breach: detect, slow down, keep evidence."
+# -----------------------------------------------------------------------------
+# Zero Trust principles: ASSUME BREACH, TRACEABILITY.
+#   1. fail2ban bans addresses that brute-force SSH.
+#   2. journald keeps logs persistently (evidence survives a reboot).
+#   3. auditd records who changed identities, privileges, SSH config (VMs only).
+# =============================================================================
+
+# --- fail2ban --------------------------------------------------------------------
+- name: Install fail2ban
+  ansible.builtin.apt:
+    name: fail2ban
+    state: present
+  when: fail2ban_enabled | bool
+
+- name: Configure the fail2ban SSH jail
+  ansible.builtin.template:
+    src: jail.local.j2
+    dest: /etc/fail2ban/jail.local
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart fail2ban
+  when: fail2ban_enabled | bool
+
+- name: Enable and start fail2ban
+  ansible.builtin.service:
+    name: fail2ban
+    enabled: true
+    state: started
+  when: fail2ban_enabled | bool
+  # In --check mode the package was only "simulated", so the service does not exist yet.
+  ignore_errors: "{{ ansible_check_mode }}"
+
+# --- journald ------------------------------------------------------------------
+- name: Make sure the journald drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Keep logs on disk, size-bounded (drop-in, the main file stays pristine)
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/10-persistent.conf
+    content: |
+      # Managed by Ansible (role: intrusion_detection)
+      [Journal]
+      Storage=persistent
+      SystemMaxUse={{ journald_system_max_use }}
+      Compress=yes
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart journald
+
+# --- auditd (VMs only) -----------------------------------------------------------
+- name: Install auditd
+  ansible.builtin.apt:
+    name: [auditd, audispd-plugins]
+    state: present
+  when: auditd_enabled | bool
+
+- name: Deploy audit rules
+  ansible.builtin.template:
+    src: audit.rules.j2
+    dest: /etc/audit/rules.d/50-zero-trust.rules
+    owner: root
+    group: root
+    mode: "0640"
+  notify: Load audit rules
+  when: auditd_enabled | bool
+
+- name: Explain why auditd is skipped
+  ansible.builtin.debug:
+    msg: >-
+      Container detected: auditd needs the host kernel audit subsystem, skipped.
+      On a VM it records every change to users, sudo and SSH configuration.
+  when: not (auditd_enabled | bool)

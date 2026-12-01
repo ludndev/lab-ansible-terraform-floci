@@ -1,0 +1,32 @@
+# =============================================================================
+# Floci - a local AWS emulator ("AWS on my laptop").
+# -----------------------------------------------------------------------------
+# Terraform talks to http://localhost:4566 exactly as it would talk to AWS.
+# EC2 instances become real Docker containers, which is why Floci needs the
+# Docker socket. Start with `make up`, stop with `make down`.
+# Web console: http://localhost:4566/_floci/ui
+# =============================================================================
+services:
+  floci:
+    # Pinned version: never use :latest in IaC, upgrades must be deliberate.
+    # (2.4.0+ required: 2.3.0 leaves security-group helpers behind on destroy.)
+    image: floci/floci:2.4.0
+    container_name: floci
+    ports:
+      - "127.0.0.1:4566:4566"   # AWS API endpoint (bound to localhost only - least exposure)
+    volumes:
+      # Floci creates EC2 instances as sibling containers through the host Docker daemon.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Our custom AMI catalog (systemd + sshd "VM" image).
+      - ./floci/image-catalog.yaml:/etc/floci/image-catalog.yaml:ro
+    environment:
+      FLOCI_SERVICES_EC2_IMAGE_CATALOG_PATH: /etc/floci/image-catalog.yaml
+      # Zero Trust at the network layer: each instance gets its own network namespace
+      # with a DEFAULT-DENY nftables policy built from its Security Groups.
+      # Without this flag, Security Groups would be "decorative".
+      FLOCI_NETWORK_SECURITY_GROUP_ENFORCEMENT_ENABLED: "true"
+      # SSH of each instance is published on 127.0.0.1:<2200-2299>.
+      FLOCI_SERVICES_EC2_SSH_PORT_RANGE_START: "2200"
+      FLOCI_SERVICES_EC2_SSH_PORT_RANGE_END: "2299"
+    # Health check: the image ships its own (/usr/local/bin/healthcheck.sh),
+    # so `docker compose up --wait` blocks until Floci is ready.

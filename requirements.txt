@@ -1,0 +1,7 @@
+# Python tooling for the Ansible side of the lab (installed into .venv by scripts/bootstrap.sh).
+# Versions are pinned on purpose: reproducible tooling = reproducible results.
+ansible-core>=2.21,<2.22   # the Ansible engine (ansible, ansible-playbook, ansible-galaxy)
+ansible-lint==26.10.1      # best-practice and security linter for playbooks/roles
+yamllint==1.38.0           # YAML syntax/style linter
+boto3>=1.43,<1.44          # AWS SDK, used by amazon.aws to read secrets from SSM (Floci)
+botocore>=1.43,<1.44

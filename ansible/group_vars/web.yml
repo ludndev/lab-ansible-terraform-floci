@@ -1,0 +1,5 @@
+---
+# Web tier: public HTTP entry point. Reverse-proxies /api/ to the app tier.
+# Only port 80 is added to the host firewall on top of the base ports (22).
+firewall_group_allowed_tcp_ports:
+  - 80

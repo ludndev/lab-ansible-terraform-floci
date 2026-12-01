@@ -1,0 +1,48 @@
+---
+# =============================================================================
+# Role: web_proxy - nginx reverse proxy in front of the app tier.
+# -----------------------------------------------------------------------------
+# Zero Trust principles shown here:
+#   * Minimal exposure: version hidden, security headers, only GET/HEAD, rate limit.
+#   * Service-to-service authentication: the proxy presents the token from SSM.
+#   * Config validated with `nginx -t` BEFORE it goes live.
+# =============================================================================
+
+- name: Read the API token from SSM Parameter Store (controller side, never logged)
+  ansible.builtin.set_fact:
+    app_api_token: >-
+      {{ lookup('amazon.aws.aws_ssm', ssm_app_token_name,
+                endpoint_url=aws_endpoint_url, region=aws_region,
+                access_key=aws_access_key, secret_key=aws_secret_key) }}
+  no_log: true
+
+- name: Install nginx
+  ansible.builtin.apt:
+    name: nginx
+    state: present
+
+- name: Remove the default site (it advertises "Welcome to nginx" and versions)
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Reload nginx
+
+- name: Deploy the reverse-proxy site (contains the token -> root:www-data 0640, no_log)
+  ansible.builtin.template:
+    src: site.conf.j2
+    dest: /etc/nginx/conf.d/zt-site.conf
+    owner: root
+    group: www-data
+    mode: "0640"
+  no_log: true
+  notify: Reload nginx
+
+- name: Validate the whole nginx configuration
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Enable and start nginx
+  ansible.builtin.service:
+    name: nginx
+    enabled: true
+    state: started

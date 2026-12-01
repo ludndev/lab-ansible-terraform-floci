@@ -1,0 +1,31 @@
+---
+# =============================================================================
+# Role: firewall - defaults. The final allow-list is the UNION of:
+#   firewall_base_allowed_tcp_ports  (group_vars/all.yml - every host)
+#   firewall_group_allowed_tcp_ports (group_vars/<group>.yml - per tier)
+# Everything else is dropped.
+# =============================================================================
+hardening_container_mode: false
+
+firewall_base_allowed_tcp_ports: [22]
+firewall_group_allowed_tcp_ports: []
+
+# SSH is only accepted from these networks.
+firewall_ssh_allowed_cidrs: []
+
+# App tier: its port is only accepted from these addresses (the web tier).
+app_port: 8080
+firewall_app_port_allowed_from: []
+
+# Log dropped packets (ufw LOGLEVEL=low, rate limited) - useful to debug and to detect scans.
+firewall_log_dropped: true
+
+# Comment attached to every rule we add: `ufw status` then shows which rules
+# come from Ansible and which were added by hand (drift to investigate).
+# Note: removing a port from the variables does NOT delete its rule - run
+# `sudo ufw delete allow ...` (or rebuild the host) to drop it.
+firewall_rule_comment: managed by Ansible (firewall role)
+
+# Outbound policy: accept | drop. "accept" keeps the lab simple; Zero Trust in production
+# means "drop" + an explicit egress allow-list (repositories, APIs, ...).
+firewall_output_policy: accept

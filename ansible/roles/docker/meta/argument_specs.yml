@@ -1,0 +1,25 @@
+---
+argument_specs:
+  main:
+    short_description: Install and harden Docker Engine.
+    options:
+      hardening_container_mode:
+        type: bool
+        default: false
+        description: Target is a container - install and configure, but do not start dockerd.
+      docker_apt_repo_url: {type: str, default: "https://download.docker.com/linux/ubuntu", description: Docker apt repository.}
+      docker_apt_key_url: {type: str, default: "https://download.docker.com/linux/ubuntu/gpg", description: URL of the repository signing key.}
+      docker_apt_key_fingerprint:
+        type: str
+        default: 9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+        description: Expected fingerprint of the signing key (40 hex characters, no spaces).
+      docker_apt_keyring: {type: path, default: /etc/apt/keyrings/docker.asc, description: Where the signing key is stored.}
+      docker_packages: {type: list, elements: str, description: Docker packages to install.}
+      docker_conflicting_packages: {type: list, elements: str, description: Distribution packages removed first.}
+      docker_users:
+        type: list
+        elements: str
+        default: []
+        description: Exact members of the docker group (root-equivalent). Anyone else is removed.
+      docker_daemon_config: {type: dict, description: Hardened content of /etc/docker/daemon.json.}
+      docker_daemon_extra_config: {type: dict, default: {}, description: Keys merged on top of docker_daemon_config.}

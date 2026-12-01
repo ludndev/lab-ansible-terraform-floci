@@ -1,0 +1,7 @@
+---
+# Per-environment settings for DEV.
+# hardening_level:
+#   baseline -> secure defaults, comfortable for developers (TCP forwarding allowed for debugging)
+#   strict   -> production posture (no forwarding, shorter idle timeout, full package upgrade, ...)
+# Demo: change this to "strict", run `make harden-check` to SEE the diff, then `make harden`.
+hardening_level: baseline

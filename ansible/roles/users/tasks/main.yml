@@ -1,0 +1,95 @@
+---
+# =============================================================================
+# Role: users - "Who is allowed in, and with which rights?"
+# -----------------------------------------------------------------------------
+# Zero Trust principles: STRONG IDENTITY + LEAST PRIVILEGE.
+#   1. Create a dedicated SSH group (only its members may log in - enforced by ssh_hardening).
+#   2. Create named admin accounts with a key, no password.
+#   3. Give sudo through a validated drop-in file, logged.
+#   4. Lock root and leftover accounts.
+# ORDER MATTERS: admins are created BEFORE root is locked, otherwise we would
+# lock ourselves out of the server ("don't saw off the branch you sit on").
+# =============================================================================
+
+- name: Create the SSH access group
+  ansible.builtin.group:
+    name: "{{ ssh_allowed_group }}"
+    state: present
+
+- name: Create named admin accounts
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    comment: "{{ item.comment | default('') }}"
+    shell: /bin/bash
+    groups: "{{ ssh_allowed_group }}"
+    append: true
+    create_home: true
+    # '!' = no usable password: the ONLY way in is the SSH key.
+    password: "!"
+    update_password: on_create
+  loop: "{{ admin_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: users_created
+
+# In --check mode a brand-new account is only "simulated": it does not exist yet,
+# so we cannot install its key. We skip those users in a dry run (and say so).
+- name: Install each admin's SSH public key (exclusive = remove any other key)
+  ansible.posix.authorized_key:
+    user: "{{ item.item.name }}"
+    key: "{{ item.item.pubkey }}"
+    exclusive: true
+  loop: "{{ users_created.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: not (ansible_check_mode and item.changed)
+
+- name: Grant sudo through a per-user drop-in, validated with visudo
+  ansible.builtin.copy:
+    dest: "/etc/sudoers.d/90-{{ item.name }}"
+    content: |
+      # Managed by Ansible (role: users) - do not edit by hand.
+      {{ item.name }} ALL=(ALL:ALL) {{ 'NOPASSWD: ' if item.sudo_nopasswd | default(false) else '' }}ALL
+    owner: root
+    group: root
+    mode: "0440"
+    # A broken sudoers file can lock everyone out of root: visudo checks it BEFORE it is installed.
+    validate: /usr/sbin/visudo -cf %s
+  loop: "{{ admin_users }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Log every sudo command and force a pseudo-terminal (traceability)
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/00-logging
+    content: |
+      # Managed by Ansible (role: users)
+      Defaults logfile="/var/log/sudo.log"
+      Defaults use_pty
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+# --- Only now, with admins in place, close the old doors -------------------------
+
+- name: Check which accounts to lock actually exist
+  ansible.builtin.getent:
+    database: passwd
+
+- name: Lock accounts (password disabled, no login shell)
+  ansible.builtin.user:
+    name: "{{ item }}"
+    password_lock: true
+    shell: /usr/sbin/nologin
+  loop: "{{ locked_accounts | select('in', ansible_facts.getent_passwd.keys()) | list }}"
+
+- name: Remove root's authorized SSH keys (root is no longer an entry point)
+  ansible.builtin.file:
+    path: /root/.ssh/authorized_keys
+    state: absent
+  # Safety net: only if at least one admin exists (their key was installed above, in this run).
+  # The playbook then reconnects as the admin user (see site.yml).
+  when:
+    - users_remove_root_authorized_keys
+    - admin_users | length > 0

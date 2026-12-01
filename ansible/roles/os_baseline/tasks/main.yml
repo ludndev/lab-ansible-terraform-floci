@@ -1,0 +1,94 @@
+---
+# =============================================================================
+# Role: os_baseline - "Reduce the attack surface of the operating system."
+# -----------------------------------------------------------------------------
+# Zero Trust principles: MINIMAL SURFACE, SECURE BY DEFAULT, KEEP PATCHED.
+#   1. Remove cleartext / useless tools (telnet, ftp, ...).
+#   2. Install the security baseline (automatic updates, firewall, fail2ban).
+#   3. Fix permissions on sensitive files (password hashes!).
+#   4. Secure defaults: umask, password ageing, no core dumps.
+#   5. Kernel hardening via sysctl (applied on VMs, staged in containers).
+# =============================================================================
+
+- name: Refresh the package index
+  ansible.builtin.apt:
+    update_cache: true
+  # Refreshing the index changes nothing on the system, so it also runs in --check mode;
+  # otherwise the dry run could not tell whether the packages below exist.
+  check_mode: false
+  changed_when: false
+
+- name: Remove cleartext and unnecessary packages
+  ansible.builtin.apt:
+    name: "{{ packages_absent }}"
+    state: absent
+    purge: true
+
+- name: Install the security baseline packages
+  ansible.builtin.apt:
+    name: "{{ packages_present }}"
+    state: present
+
+- name: Apply all pending upgrades (strict level)
+  ansible.builtin.apt:
+    upgrade: dist
+  when: os_full_upgrade | bool
+
+- name: Enable automatic security updates (unattended-upgrades)
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      // Managed by Ansible (role: os_baseline)
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+      APT::Periodic::AutocleanInterval "7";
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Fix ownership and permissions of sensitive files
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop: "{{ os_sensitive_files }}"
+  loop_control:
+    label: "{{ item.path }} {{ item.mode }}"
+
+- name: Set password ageing and default umask in /etc/login.defs
+  ansible.builtin.lineinfile:
+    path: /etc/login.defs
+    regexp: "^#?\\s*{{ item.key }}\\s"
+    line: "{{ item.key }}\t{{ item.value }}"
+  loop:
+    - {key: PASS_MAX_DAYS, value: "{{ os_pass_max_days }}"}
+    - {key: PASS_MIN_DAYS, value: "{{ os_pass_min_days }}"}
+    - {key: PASS_WARN_AGE, value: "{{ os_pass_warn_age }}"}
+    - {key: UMASK, value: "{{ os_umask }}"}
+  loop_control:
+    label: "{{ item.key }}={{ item.value }}"
+
+- name: Disable core dumps for every user (they can contain secrets in memory)
+  community.general.pam_limits:
+    domain: "*"
+    limit_type: hard
+    limit_item: core
+    value: "0"
+
+- name: Render kernel hardening parameters to /etc/sysctl.d/
+  ansible.builtin.template:
+    src: sysctl-hardening.conf.j2
+    dest: /etc/sysctl.d/99-zero-trust-hardening.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Apply sysctl
+
+- name: Explain why kernel parameters are not applied here
+  ansible.builtin.debug:
+    msg: >-
+      Container detected: kernel parameters are staged in
+      /etc/sysctl.d/99-zero-trust-hardening.conf but NOT applied, because a
+      container shares the host kernel. On a real VM they are applied immediately.
+  when: hardening_container_mode | bool

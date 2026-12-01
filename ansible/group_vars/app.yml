@@ -1,0 +1,6 @@
+---
+# App tier: internal service, never exposed to the Internet.
+# Its port is opened in the host firewall, but ONLY for the web tier's addresses
+# (the Security Group already does the same one layer below: defence in depth).
+firewall_group_allowed_tcp_ports: []
+firewall_app_port_allowed_from: "{{ groups['web'] | map('extract', hostvars, ['ansible_default_ipv4', 'address']) | list }}"

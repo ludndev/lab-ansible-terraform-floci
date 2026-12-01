@@ -1,0 +1,27 @@
+# =============================================================================
+# Floci EC2 image catalog (replaces Floci's bundled catalog).
+# -----------------------------------------------------------------------------
+# What : Maps AMI IDs (what Terraform asks for) to Docker images (what Floci runs).
+# Why  : We want our EC2 instances to boot a systemd + sshd image that behaves
+#        like a real cloud VM. Mounted into Floci by docker-compose.yml and
+#        activated with FLOCI_SERVICES_EC2_IMAGE_CATALOG_PATH.
+# Note : An external catalog REPLACES the bundled one, so only these AMIs exist.
+#        Unknown AMI IDs fall back to defaultDockerImage.
+# =============================================================================
+defaultDockerImage: floci-lab/ubuntu-vm:24.04
+
+images:
+  - imageId: ami-lab-ubuntu2404
+    aliases:
+      - ami-ubuntu2404
+    dockerImage: floci-lab/ubuntu-vm:24.04
+    name: lab/ubuntu-noble-24.04-systemd
+    description: Lab Ubuntu 24.04 (systemd + sshd, weak defaults on purpose)
+    ownerId: "000000000000"
+    architecture: x86_64
+    rootDeviceType: ebs
+    rootVolumeType: gp3
+    virtualizationType: hvm
+    creationDate: "2026-11-01T00:00:00.000Z"
+    # systemd runtime: Floci starts /sbin/init and adds the mounts systemd needs (/run tmpfs, cgroups).
+    guestRuntime: systemd

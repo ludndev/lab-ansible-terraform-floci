@@ -1,0 +1,47 @@
+---
+# =============================================================================
+# deploy.yml - Deploy the demo application on hardened servers.
+#   app tier : token-protected internal API (zt-app)
+#   web tier : nginx reverse proxy presenting the token
+#   docker   : container runtime, on hosts where docker_enabled is true
+# Runs as the admin account: by now root cannot log in anymore.
+# =============================================================================
+
+# Opt-in per tier: set `docker_enabled: true` in group_vars/<group>.yml.
+# A runtime nobody uses is attack surface for nothing.
+- name: Install the container runtime where it is needed
+  hosts: all
+  become: true
+  vars:
+    ansible_user: "{{ admin_connect_user }}"
+  roles:
+    - role: docker
+      when: docker_enabled | bool
+      tags: [docker]
+
+- name: Deploy the internal API (app tier)
+  hosts: app
+  become: true
+  vars:
+    ansible_user: "{{ admin_connect_user }}"
+  roles:
+    - role: app_service
+      tags: [app]
+
+- name: Deploy the reverse proxy (web tier)
+  hosts: web
+  become: true
+  vars:
+    ansible_user: "{{ admin_connect_user }}"
+  pre_tasks:
+    # The proxy needs the IP addresses of the app servers -> gather their facts too.
+    - name: Gather facts of the app tier
+      ansible.builtin.setup:
+      delegate_to: "{{ item }}"
+      delegate_facts: true
+      loop: "{{ groups['app'] }}"
+      vars:
+        ansible_user: "{{ admin_connect_user }}"
+  roles:
+    - role: web_proxy
+      tags: [web]

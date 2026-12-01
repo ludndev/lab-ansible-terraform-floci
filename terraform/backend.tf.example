@@ -1,0 +1,36 @@
+# =============================================================================
+# backend.tf.example - Remote state, the way a TEAM works.
+# -----------------------------------------------------------------------------
+# By default the lab keeps state locally (terraform.tfstate.d/<workspace>/).
+# In a team, state must be:
+#   * shared   - everyone sees the same reality,
+#   * locked   - two `apply` at the same time cannot corrupt it,
+#   * encrypted- it contains secrets (here: the bootstrap private key!).
+#
+# To try it on Floci:
+#   1. aws --endpoint-url http://localhost:4566 s3api create-bucket --bucket zt-lab-tfstate
+#   2. cp backend.tf.example backend.tf
+#   3. terraform init -migrate-state
+# On real AWS: same block without the endpoint/skip_* lines, bucket with
+# versioning + KMS encryption + public access blocked.
+# =============================================================================
+terraform {
+  backend "s3" {
+    bucket       = "zt-lab-tfstate"
+    key          = "zt-lab/terraform.tfstate"
+    region       = "us-east-1"
+    encrypt      = true
+    use_lockfile = true # S3-native locking (Terraform >= 1.10), no DynamoDB table needed
+
+    # --- Floci only -----------------------------------------------------------
+    endpoints = {
+      s3 = "http://localhost:4566"
+    }
+    access_key                  = "test"
+    secret_key                  = "test"
+    use_path_style              = true
+    skip_credentials_validation = true
+    skip_region_validation      = true
+    skip_requesting_account_id  = true
+  }
+}

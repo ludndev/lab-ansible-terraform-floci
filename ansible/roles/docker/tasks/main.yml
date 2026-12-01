@@ -1,0 +1,164 @@
+---
+# =============================================================================
+# Role: docker - "A container runtime you can trust, that trusts nobody."
+# -----------------------------------------------------------------------------
+# What: Docker Engine from Docker's official repository, hardened daemon.json,
+#       docker group limited to an explicit list.
+# Why:  the distro package lags behind on security fixes, and Docker's defaults
+#       favour convenience (open ports, root in containers, shared bridge).
+# Zero Trust principles: VERIFY EXPLICITLY (signing key fingerprint, validated
+#       config), LEAST PRIVILEGE (userns-remap, no-new-privileges, empty docker
+#       group), SEGMENTATION (icc off), MINIMAL SURFACE (ports bound to localhost).
+#
+# Container note: dockerd needs to create iptables chains and namespaces
+# (NET_ADMIN / SYS_ADMIN), which an unprivileged Floci instance does not have.
+# There the role installs and configures Docker but does not start it.
+# =============================================================================
+
+# Accounts are created by the `users` role (named, individual, with a key).
+# This role must never invent one just because its name is in docker_users.
+- name: Read the local accounts
+  ansible.builtin.getent:
+    database: passwd
+
+- name: Pre-flight - only existing accounts may be granted Docker access
+  ansible.builtin.assert:
+    that:
+      - docker_users | difference(ansible_facts.getent_passwd.keys()) | length == 0
+    fail_msg: >-
+      Unknown account(s) in docker_users: {{ docker_users | difference(ansible_facts.getent_passwd.keys()) }}.
+      Create them with the users role (admin_users) first.
+    quiet: true
+
+- name: Remove distribution container packages that conflict with Docker's own
+  ansible.builtin.apt:
+    name: "{{ docker_conflicting_packages }}"
+    state: absent
+
+# python3-debian: used by deb822_repository to read/write the .sources file.
+- name: Install the tools needed to fetch and check the repository key
+  ansible.builtin.apt:
+    name: [ca-certificates, gpg, python3-debian]
+    state: present
+  register: docker_prereqs
+
+- name: Make sure the apt keyring directory exists
+  ansible.builtin.file:
+    path: "{{ docker_apt_keyring | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# HTTPS proves we talk to download.docker.com; the fingerprint below proves the
+# key itself is Docker's. Every package is then checked against this key by apt.
+- name: Download Docker's repository signing key
+  ansible.builtin.get_url:
+    url: "{{ docker_apt_key_url }}"
+    dest: "{{ docker_apt_keyring }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: docker_key_download
+
+- name: Read the fingerprint of the downloaded key
+  ansible.builtin.command: gpg --show-keys --with-colons {{ docker_apt_keyring }}
+  register: docker_key_info
+  changed_when: false
+  # Must also run in --check mode, otherwise the assertion below has nothing to check.
+  check_mode: false
+  when: not (ansible_check_mode and docker_key_download is changed)
+
+- name: Refuse to trust the key unless its fingerprint is Docker's
+  ansible.builtin.assert:
+    that:
+      - docker_apt_key_fingerprint in docker_key_info.stdout
+    fail_msg: >-
+      The key at {{ docker_apt_key_url }} does not have the expected fingerprint
+      {{ docker_apt_key_fingerprint }}. Do NOT install from this repository:
+      investigate (MITM? rotated key?) before updating the variable.
+    success_msg: "Signing key fingerprint verified: {{ docker_apt_key_fingerprint }}"
+  when: docker_key_info is not skipped
+
+# deb822 format with `Signed-By`: this key is trusted for THIS repository only,
+# not for every repository on the system (unlike the old apt-key).
+- name: Declare Docker's apt repository (signed by the verified key only)
+  ansible.builtin.deb822_repository:
+    name: docker
+    types: [deb]
+    uris: "{{ docker_apt_repo_url }}"
+    suites: ["{{ ansible_facts['distribution_release'] }}"]
+    components: [stable]
+    signed_by: "{{ docker_apt_keyring }}"
+  register: docker_repo
+  # In a dry run on a fresh host python3-debian is only "would be installed".
+  when: not (ansible_check_mode and docker_prereqs is changed)
+
+- name: Install Docker Engine
+  ansible.builtin.apt:
+    name: "{{ docker_packages }}"
+    state: present
+    update_cache: "{{ docker_repo is changed }}"
+  # In a dry run the repository is not really added yet: the packages cannot be resolved.
+  when: not (ansible_check_mode and (docker_repo is changed or docker_repo is skipped))
+
+- name: Make sure the Docker configuration directory exists
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# JSON has no comments, hence no "ansible_managed" header: the WHY of every
+# key is documented in defaults/main.yml.
+- name: Deploy the hardened daemon configuration (validated by dockerd first)
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    content: "{{ docker_daemon_config | combine(docker_daemon_extra_config) | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/bin/dockerd --validate --config-file %s
+  when: not (ansible_check_mode and (docker_repo is changed or docker_repo is skipped))
+  notify: Restart docker
+
+# Adding is easy with ansible.builtin.user; REMOVING members is what keeps the
+# group from silently growing (a colleague's "quick fix", an attacker's foothold).
+- name: Add the approved users to the docker group (root-equivalent)
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: docker
+    append: true
+  loop: "{{ docker_users }}"
+  when: not (ansible_check_mode and (docker_repo is changed or docker_repo is skipped))
+
+- name: Read the current members of the docker group
+  ansible.builtin.getent:
+    database: group
+    key: docker
+  when: not (ansible_check_mode and (docker_repo is changed or docker_repo is skipped))
+
+- name: Remove anyone from the docker group who is not explicitly approved
+  ansible.builtin.command: gpasswd -d {{ item }} docker
+  loop: >-
+    {{ (ansible_facts.getent_group.docker[2] | default('')).split(',')
+       | select | difference(docker_users) }}
+  # The loop only contains unwanted members: each iteration is a real change.
+  changed_when: true
+  when: not (ansible_check_mode and (docker_repo is changed or docker_repo is skipped))
+
+- name: Enable and start Docker (real VMs only)
+  ansible.builtin.service:
+    name: docker
+    enabled: true
+    state: started
+  when: not (hardening_container_mode | bool)
+
+- name: Explain why Docker is installed but not started
+  ansible.builtin.debug:
+    msg: >-
+      Container detected: Docker is installed and /etc/docker/daemon.json is
+      validated, but dockerd is not started - it needs to create iptables chains
+      and namespaces, which an unprivileged container cannot do. On a VM it runs.
+  when: hardening_container_mode | bool
